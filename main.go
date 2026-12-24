@@ -1,3 +1,4 @@
+// Command victron-exporter exposes Victron Energy GX device metrics, read over MQTT, to Prometheus.
 package main
 
 import (
@@ -7,7 +8,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	log "github.com/sirupsen/logrus"
 )
 
 var systemSerialID = ""
@@ -55,13 +55,21 @@ func main() {
 
 	setLogLevel(*logLevel)
 
-	log.WithField("address", *listenAddress).Info("victron_exporter listening")
+	logger.Info("victron_exporter listening", "address", *listenAddress)
 
-	http.Handle("/metrics", promhttp.Handler())
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+
+	server := &http.Server{
+		Addr:              *listenAddress,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
 	go func() {
-		err := http.ListenAndServe(*listenAddress, nil)
+		err := server.ListenAndServe()
 		if err != nil {
-			log.WithField("address", *listenAddress).WithError(err).Fatal("failed to listen on address")
+			fatal("failed to listen on address", "address", *listenAddress, "error", err)
 		}
 	}()
 
@@ -69,26 +77,26 @@ func main() {
 	go func() {
 		err := listen(*clientPrefix+"_sub", mqttOpts, "#")
 		if err != nil {
-			log.WithError(err).Fatal("failed to establish mqtt subscription connection")
+			fatal("failed to establish mqtt subscription connection", "error", err)
 		}
 	}()
 
 	client, err := connect(*clientPrefix+"_pub", mqttOpts)
 	if err != nil {
-		log.WithError(err).Fatal("failed to establish mqtt publish connection")
+		fatal("failed to establish mqtt publish connection", "error", err)
 	}
 
 	timer := time.NewTicker(*pollInterval)
 	for range timer.C {
 		if !client.IsConnectionOpen() {
-			log.Debug("mqtt connection not yet established")
+			logger.Debug("mqtt connection not yet established")
 
 			continue
 		}
 
 		// Check whether we've heard back from victron mqtt yet...
 		if systemSerialID == "" {
-			log.Debug("awaiting system serial ID response from Victron mqtt bus")
+			logger.Debug("awaiting system serial ID response from Victron mqtt bus")
 
 			continue
 		}
@@ -96,7 +104,7 @@ func main() {
 		token := client.Publish(fmt.Sprintf("R/%s/system/0/Serial", systemSerialID), 1, false, "")
 		for !token.WaitTimeout(5 * time.Second) {
 			if err := token.Error(); err != nil {
-				log.WithError(err).Error("mqtt publish failed")
+				logger.Error("mqtt publish failed", "error", err)
 			}
 		}
 	}

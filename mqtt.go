@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	log "github.com/sirupsen/logrus"
 )
 
 func newTLSConfig() *tls.Config {
@@ -35,7 +36,7 @@ func newTLSConfig() *tls.Config {
 		ClientCAs: nil,
 		// InsecureSkipVerify = verify that cert contents
 		// match server. IP matches what is in cert etc.
-		InsecureSkipVerify: true, //nolint:gosec
+		InsecureSkipVerify: true, //nolint:gosec // Venus OS devices use self-signed certificates
 		// // Certificates = list of certs client sends to server.
 		// Certificates: []tls.Certificate{cert},
 	}
@@ -51,8 +52,7 @@ type mqttConnectionConfig struct {
 
 func connectWait(client mqtt.Client) error {
 	token := client.Connect()
-	for !token.WaitTimeout(3 * time.Second) {
-	}
+	token.Wait()
 
 	err := token.Error()
 	if err != nil {
@@ -69,13 +69,10 @@ func connect(clientID string, config mqttConnectionConfig) (mqtt.Client, error) 
 }
 
 func listen(clientID string, config mqttConnectionConfig, topic string) error {
-	log.WithFields(log.Fields{
-		"host": config.host,
-		"port": config.port,
-	}).Debug("connecting to mqtt")
+	logger.Debug("connecting to mqtt", "host", config.host, "port", config.port)
 
 	onConnect := func(client mqtt.Client) {
-		log.Info("mqtt connected, subscribing to topics...")
+		logger.Info("mqtt connected, subscribing to topics...")
 		// We need to subscribe after each connection
 		// since mqtt does not maintain subscriptions across reconnects
 		client.Subscribe(topic, 0, mqttSubscriptionHandler)
@@ -87,10 +84,8 @@ func listen(clientID string, config mqttConnectionConfig, topic string) error {
 }
 
 func newConnectionLostHandler(clientID string) mqtt.ConnectionLostHandler {
-	return func(c mqtt.Client, e error) {
-		log.WithFields(log.Fields{
-			"client_id": clientID,
-		}).WithError(e).Error("mqtt connection lost")
+	return func(_ mqtt.Client, e error) {
+		logger.Error("mqtt connection lost", "client_id", clientID, "error", e)
 		connectionStatus.WithLabelValues(clientID).Set(0)
 		connectionStatusSinceTimeSeconds.WithLabelValues(clientID).Set(float64(time.Now().Unix()))
 	}
@@ -98,7 +93,7 @@ func newConnectionLostHandler(clientID string) mqtt.ConnectionLostHandler {
 
 func newConnectionHandler(clientID string, wrapped mqtt.OnConnectHandler) mqtt.OnConnectHandler {
 	return func(c mqtt.Client) {
-		log.WithField("client_id", clientID).Info("mqtt connected")
+		logger.Info("mqtt connected", "client_id", clientID)
 		connectionStatus.WithLabelValues(clientID).Set(1)
 		connectionStatusSinceTimeSeconds.WithLabelValues(clientID).Set(float64(time.Now().Unix()))
 
@@ -117,11 +112,12 @@ func createClientOptions(clientID string, config mqttConnectionConfig, onConnect
 	opts.SetConnectionLostHandler(newConnectionLostHandler(clientID))
 	opts.SetOnConnectHandler(newConnectionHandler(clientID, onConnectionHandler))
 
+	hostPort := net.JoinHostPort(config.host, strconv.Itoa(config.port))
 	if config.secure {
-		opts.AddBroker(fmt.Sprintf("ssl://%s:%d", config.host, config.port))
+		opts.AddBroker("ssl://" + hostPort)
 		opts.SetTLSConfig(newTLSConfig())
 	} else {
-		opts.AddBroker(fmt.Sprintf("tcp://%s:%d", config.host, config.port))
+		opts.AddBroker("tcp://" + hostPort)
 	}
 
 	if config.username != "" {
@@ -146,7 +142,7 @@ type victronStringValue struct {
 	Value *string `json:"value"`
 }
 
-func mqttSubscriptionHandler(client mqtt.Client, msg mqtt.Message) {
+func mqttSubscriptionHandler(_ mqtt.Client, msg mqtt.Message) {
 	subscriptionsUpdatesTotal.Inc()
 
 	topic := msg.Topic()
@@ -168,7 +164,7 @@ func mqttSubscriptionHandler(client mqtt.Client, msg mqtt.Message) {
 
 		err := json.Unmarshal(msg.Payload(), &v)
 		if err != nil {
-			log.Warn("failed to unmarshal victron mqtt payload: ", err)
+			logger.Warn("failed to unmarshal victron mqtt payload", "topic", topic, "error", err)
 			subscriptionsUpdatesIgnoredTotal.Inc()
 
 			return
@@ -192,7 +188,7 @@ func mqttSubscriptionHandler(client mqtt.Client, msg mqtt.Message) {
 
 	err := json.Unmarshal(msg.Payload(), &v)
 	if err != nil {
-		log.Warn("failed to unmarshal victron mqtt payload: ", err)
+		logger.Warn("failed to unmarshal victron mqtt payload", "topic", topic, "error", err)
 		subscriptionsUpdatesIgnoredTotal.Inc()
 
 		return

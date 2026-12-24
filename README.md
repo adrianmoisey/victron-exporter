@@ -9,6 +9,32 @@ exporter. This example is built in Grafana.
 
 ![Example Grafana dashboard generated using this exporter](img/example_grafana_dashboard.png)
 
+## Installation
+
+### Container image
+
+Multi-arch images (`linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/arm/v6`) are published to the
+GitHub Container Registry, so they run on x86 servers as well as any Raspberry Pi (including the Pi Zero/1):
+
+```console
+$ docker run -d -p 9226:9226 \
+  -e MQTT_HOST=$IP_ADDRESS_OF_VICTRON_MODULE \
+  ghcr.io/adrianmoisey/victron-exporter:latest
+```
+
+All command line flags can also be set via environment variables (`MQTT_HOST`, `MQTT_PORT`, `MQTT_SECURE`,
+`MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_CLIENT_PREFIX`, `VICTRON_POLL_INTERVAL`, `LISTEN_ADDR` and `LOG_LEVEL`).
+The container image listens on `:9226` by default.
+
+### Binaries
+
+Prebuilt binaries for Linux, macOS and Windows are attached to each
+[GitHub release](https://github.com/adrianmoisey/victron-exporter/releases), or install from source with:
+
+```console
+$ go install github.com/adrianmoisey/victron-exporter@latest
+```
+
 ## Usage
 
 ### Local Usage
@@ -34,8 +60,8 @@ $ victron-exporter \
 
 ## Output
 
-By default, the exporter will listen on port 9226. This can be configured through
-the `-web.listen-address` parameter.
+By default, the exporter will listen on `127.0.0.1:9226` (`:9226` in the container image). This can be configured
+through the `-web.listen-address` parameter.
 
 Here are some of the value that are returned from my new installation:
 
@@ -225,23 +251,24 @@ victron_yield_power_watts{component_id="258",component_type="solarcharger"} 15.7
 
 ## Debugging Problems
 
-Use the `-log.level` command line argument to increase log verbosity. Values are `0=debug, 1=info, 2=warn, 3=error`.
+Use the `-log.level` command line argument to increase log verbosity. Values are `0=debug, 1=info, 2=warn, 3=error, 4=fatal`.
 
 For example:
 
 ```console
 $ victron-exporter -mqtt.host 192.168.138.221 -web.listen-address ":9226" -log.level 0
-INFO[0000] victron_exporter listening                    address=":9226"
-DEBU[0000] connecting to mqtt                            host=192.168.138.221 port=8883
-INFO[0000] mqtt connected                                client_id=victron_exporter_sub
-INFO[0000] mqtt connected, subscribing to topics...
-INFO[0000] mqtt connected                                client_id=victron_exporter_pub
+time=2026-12-24T12:00:00.000+02:00 level=INFO msg="victron_exporter listening" address=:9226
+time=2026-12-24T12:00:00.001+02:00 level=DEBUG msg="connecting to mqtt" host=192.168.138.221 port=8883
+time=2026-12-24T12:00:00.120+02:00 level=INFO msg="mqtt connected" client_id=victron_exporter_sub
+time=2026-12-24T12:00:00.120+02:00 level=INFO msg="mqtt connected, subscribing to topics..."
+time=2026-12-24T12:00:00.125+02:00 level=INFO msg="mqtt connected" client_id=victron_exporter_pub
 ```
 
 ## Hacking on `victron-exporter`
 
-1. This project uses [`asdf`](https://asdf-vm.com/) for tool version management. All the build dependencies should be expressed in the `.tool-versions` file. Once you have `asdf` setup, run `scripts/install-asdf-plugins.sh` to install all required `asdf` plugins.
-1. This project use [`pre-commit`](https://pre-commit.com/) to perform basic checks and lints of the codebase. The checks will be run in CI using GitHub Actions, but you can also install `pre-commit` locally for faster feedback.
+1. This project uses [`asdf`](https://asdf-vm.com/) (v0.16+) for tool version management. All the build dependencies are expressed in the `.tool-versions` file, which is also used by CI. Once you have `asdf` set up, run `scripts/install-asdf-plugins.sh` to install all required plugins and tool versions. ([`mise`](https://mise.jdx.dev/) also reads `.tool-versions`.)
+1. This project uses [`pre-commit`](https://pre-commit.com/) to perform basic checks and lints of the codebase (including [`golangci-lint`](https://golangci-lint.run/)). The checks will be run in CI using GitHub Actions, but you can also run `pre-commit install` locally for faster feedback.
+1. Releases are built with [GoReleaser](https://goreleaser.com/). Pushing a `v*` tag (e.g. `v1.0.0`) builds the binaries, creates a GitHub release and pushes a multi-arch image to `ghcr.io/adrianmoisey/victron-exporter`. Run `goreleaser release --snapshot --clean` to test the release (including the container images) locally.
 
 ### License
 
